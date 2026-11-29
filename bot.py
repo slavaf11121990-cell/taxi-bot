@@ -16,7 +16,7 @@ vk = vk_session.get_api()
 longpoll = VkBotLongPoll(vk_session, GROUP_ID)
 
 CITIES_KB = ["Сибай", "Магнитогорск", "Челябинск", "Екатеринбург"]
-EXTRA_CITIES = ["Кизильское", "Кизил", "Агаповка", "Пласт", "Южноуральск", "Верхняя Пышма", "Пышма"]
+EXTRA_CITIES = ["Баймак", "Кизильское", "Кизил", "Агаповка", "Пласт", "Южноуральск", "Верхняя Пышма", "Пышма"]
 ALL_CITIES = CITIES_KB + EXTRA_CITIES
 CITIES_STR = ", ".join(ALL_CITIES)
 
