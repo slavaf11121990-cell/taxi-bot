@@ -25,6 +25,7 @@ SEATS = ["1 человек", "2 человека", "3 человека", "4 че
          "5 человек", "6 человек", "7 человек", "8 человек",
          "Легковое такси", "Минивэн"]
 
+
 def init_db():
     conn = sqlite3.connect("database.db")
     cursor = conn.cursor()
@@ -46,7 +47,9 @@ def init_db():
     conn.commit()
     conn.close()
 
+
 init_db()
+
 
 def main_kb():
     kb = VkKeyboard(one_time=False, inline=True)
@@ -57,6 +60,7 @@ def main_kb():
     kb.add_button("🚗 Я водитель", color=VkKeyboardColor.POSITIVE)
     return kb.get_keyboard()
 
+
 def cities_kb():
     kb = VkKeyboard(one_time=False, inline=True)
     for i, city in enumerate(CITIES_KB):
@@ -66,6 +70,7 @@ def cities_kb():
     kb.add_line()
     kb.add_button("✍️ Другой город", color=VkKeyboardColor.PRIMARY)
     return kb.get_keyboard()
+
 
 def seats_kb():
     kb = VkKeyboard(one_time=False, inline=True)
@@ -83,10 +88,12 @@ def seats_kb():
     kb.add_button("Минивэн", color=VkKeyboardColor.PRIMARY)
     return kb.get_keyboard()
 
+
 def confirm_kb():
     kb = VkKeyboard(one_time=False, inline=True)
     kb.add_button("✅ НОМЕР ВЕРНЫЙ", color=VkKeyboardColor.POSITIVE)
     return kb.get_keyboard()
+
 
 def passenger_actions_kb(order_id):
     kb = VkKeyboard(one_time=False, inline=True)
@@ -97,6 +104,7 @@ def passenger_actions_kb(order_id):
     kb.add_button("📩 Пожаловаться", color=VkKeyboardColor.PRIMARY, payload={"type": "complaint", "order_id": order_id})
     return kb.get_keyboard()
 
+
 def driver_actions_kb(order_id):
     kb = VkKeyboard(one_time=False, inline=True)
     kb.add_button("❌ Отказаться от заказа", color=VkKeyboardColor.NEGATIVE, payload={"type": "driver_cancel", "order_id": order_id})
@@ -104,13 +112,16 @@ def driver_actions_kb(order_id):
     kb.add_button("📩 Пожаловаться", color=VkKeyboardColor.PRIMARY, payload={"type": "complaint", "order_id": order_id})
     return kb.get_keyboard()
 
+
 def take_order_kb(order_id):
     kb = VkKeyboard(one_time=False, inline=True)
     kb.add_button("🎯 ВЗЯТЬ ЗАКАЗ", color=VkKeyboardColor.POSITIVE, payload={"type": "take_order", "order_id": order_id})
     return kb.get_keyboard()
 
+
 def send_msg(user_id, text, keyboard=None):
     vk.messages.send(user_id=user_id, message=text, random_id=get_random_id(), keyboard=keyboard)
+
 
 def normalize_city(text):
     t = text.strip().lower()
@@ -118,6 +129,7 @@ def normalize_city(text):
         if city.lower() == t:
             return city
     return None
+
 
 def is_valid_date(text):
     clean_text = text.replace(" ", ".")
@@ -127,6 +139,7 @@ def is_valid_date(text):
     day, month = int(match.group(1)), int(match.group(2))
     return 1 <= day <= 31 and 1 <= month <= 12
 
+
 def is_valid_time(text):
     clean_text = text.replace(".", ":").replace(" ", ":")
     match = re.match(r'^(\d{1,2}):(\d{2})$', clean_text)
@@ -135,13 +148,14 @@ def is_valid_time(text):
     hours, minutes = int(match.group(1)), int(match.group(2))
     return 0 <= hours <= 23 and 0 <= minutes <= 59
 
+
 def broadcast_order(cursor, order_id):
     cursor.execute("SELECT order_type, point_from, point_to, seats, day, time FROM orders WHERE order_id = ?", (order_id,))
     o = cursor.fetchone()
     if not o:
         return
     o_type, p_from, p_to, p_seats, p_day, p_time = o
-    
+
     if o_type == 'package':
         order_text = (f"📦 НОВАЯ ПОСЫЛКА №{order_id}!\n\n"
                       f"📍 Откуда: {p_from}\n🎯 Куда: {p_to}\n"
@@ -156,26 +170,27 @@ def broadcast_order(cursor, order_id):
                       f"📅 Дата: {p_day}\n"
                       f"🕐 Время: {p_time}\n\n"
                       f"⚠️ Номер телефона будет доступен после нажатия кнопки!")
-                      
+
     cursor.execute("SELECT user_id FROM drivers WHERE user_id NOT IN (SELECT user_id FROM blacklist)")
-    for d in cursor.fetchall():
+    for (driver_id,) in cursor.fetchall():
         try:
-            send_msg(d[0], order_text, take_order_kb(order_id))
-        except:
+            send_msg(driver_id, order_text, take_order_kb(order_id))
+        except Exception:
             pass
+
 
 def handle_message(user_id, text, payload):
     conn = sqlite3.connect("database.db")
     cursor = conn.cursor()
 
-    # Команда для админа: бан
     if user_id == ADMIN_ID and text.lower().startswith("бан "):
         try:
-            ban_id = int(text.lower().split()[1])
+            _, ban_id_str = text.lower().split(maxsplit=1)
+            ban_id = int(ban_id_str.strip())
             cursor.execute("INSERT OR IGNORE INTO blacklist (user_id) VALUES (?)", (ban_id,))
             conn.commit()
             send_msg(user_id, f"✅ Водитель {ban_id} добавлен в чёрный список.")
-        except:
+        except Exception:
             send_msg(user_id, "❌ Неверный формат. Напишите: бан 123456789")
         conn.close()
         return
@@ -192,7 +207,7 @@ def handle_message(user_id, text, payload):
                 if status == "active":
                     cursor.execute("UPDATE orders SET status='taken', driver_id=? WHERE order_id=?", (user_id, oid))
                     conn.commit()
-                    
+
                     if o_type == 'package':
                         send_msg(user_id,
                                  f"✅ Вы взяли посылку №{oid}!\n\n"
@@ -213,9 +228,9 @@ def handle_message(user_id, text, payload):
                         send_msg(p_id,
                                  "🚕 Водитель принял заказ! Ожидайте звонка в течение 10 минут.",
                                  passenger_actions_kb(oid))
-                    
+
                     send_msg(user_id, "Выберите действие:", main_kb())
-                                 
+
                 elif cur_drv == user_id:
                     send_msg(user_id, "Вы уже взяли этот заказ.")
                 else:
@@ -233,7 +248,6 @@ def handle_message(user_id, text, payload):
                     conn.commit()
                     send_msg(user_id, "❌ Вы отменили заказ.", main_kb())
                     if d_id:
-Используйте код с осторожностью.
 send_msg(d_id, f"❌ Пассажир отменил заказ №{oid}.")
 conn.close()
 return
@@ -272,7 +286,7 @@ conn.close()
 return
 cursor.execute("SELECT step FROM passengers WHERE user_id = ?", (user_id,))
 res = cursor.fetchone()
-step = res[0] if res else 'main_menu'
+(step,) = res if res else ('main_menu',)
 text_lower = text.lower().strip()
 if text_lower in ["привет", "старт", "начать"]:
 cursor.execute("INSERT OR REPLACE INTO passengers (user_id, step) VALUES (?, 'main_menu')", (user_id,))
@@ -333,7 +347,7 @@ send_msg(user_id, "Пожалуйста, выберите город из кно
 conn.close()
 return
 cursor.execute("SELECT point_from FROM passengers WHERE user_id=?", (user_id,))
-from_city = cursor.fetchone()[0]
+(from_city,) = cursor.fetchone()
 if text == from_city:
 send_msg(user_id, f"❌ Откуда и куда не могут совпадать. Вы уже едете из «{from_city}». Выберите другой город:", cities_kb())
 conn.close()
@@ -348,7 +362,7 @@ send_msg(user_id, f"❌ Такого города нет. Выберите из 
 conn.close()
 return
 cursor.execute("SELECT point_from FROM passengers WHERE user_id=?", (user_id,))
-from_city = cursor.fetchone()[0]
+(from_city,) = cursor.fetchone()
 if city == from_city:
 send_msg(user_id, f"❌ Откуда и куда не могут совпадать. Вы уже едете из «{from_city}».", keyboard=None)
 conn.close()
@@ -503,13 +517,13 @@ vk = vk_session.get_api()
 longpoll = VkBotLongPoll(vk_session, GROUP_ID)
 for event in longpoll.listen():
 if event.type == VkBotEventType.MESSAGE_NEW:
-u_id = event.obj.message['from_id']
+u_id = event.obj.message.get('from_id')
 txt = event.obj.message.get('text', '')
 p_load = event.obj.message.get('payload')
 if p_load and isinstance(p_load, str):
 try:
 p_load = json.loads(p_load)
-except:
+except Exception:
 p_load = None
 try:
 handle_message(u_id, txt, p_load)
