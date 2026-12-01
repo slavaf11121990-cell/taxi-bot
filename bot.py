@@ -1,7 +1,9 @@
 import os
 import re
+import time
 import sqlite3
 import json
+import requests
 from vk_api import VkApi
 from vk_api.utils import get_random_id
 from vk_api.bot_longpoll import VkBotLongPoll, VkBotEventType
@@ -13,7 +15,6 @@ ADMIN_ID = 572959468
 
 vk_session = VkApi(token=TOKEN)
 vk = vk_session.get_api()
-longpoll = VkBotLongPoll(vk_session, GROUP_ID)
 
 CITIES_KB = ["Сибай", "Магнитогорск", "Челябинск", "Екатеринбург"]
 EXTRA_CITIES = ["Баймак", "Кизильское", "Кизил", "Агаповка", "Пласт", "Южноуральск", "Верхняя Пышма", "Пышма"]
@@ -232,305 +233,291 @@ def handle_message(user_id, text, payload):
                     conn.commit()
                     send_msg(user_id, "❌ Вы отменили заказ.", main_kb())
                     if d_id:
-                        send_msg(d_id, f"❌ Пассажир отменил заказ №{oid}.")
-            conn.close()
-            return
-
-        if ptype == "driver_no_call":
-            cursor.execute("SELECT passenger_id, driver_id FROM orders WHERE order_id=?", (oid,))
-            o = cursor.fetchone()
-            if o:
-                p_id, d_id = o
-                if p_id == user_id:
-                    cursor.execute("UPDATE orders SET status='active', driver_id=NULL WHERE order_id=?", (oid,))
-                    conn.commit()
-                    send_msg(user_id, "Заказ возвращён в поиск. Ждите другого водителя.")
-                    if d_id:
-                        send_msg(d_id, f"⚠️ Пассажир сообщил, что вы не позвонили. Заказ №{oid} возвращён в поиск.")
-                    broadcast_order(cursor, oid)
-            conn.close()
-            return
-
-        if ptype == "driver_cancel":
-            cursor.execute("SELECT passenger_id, driver_id FROM orders WHERE order_id=?", (oid,))
-            o = cursor.fetchone()
-            if o:
-                p_id, d_id = o
-                if d_id == user_id:
-                    cursor.execute("UPDATE orders SET status='active', driver_id=NULL WHERE order_id=?", (oid,))
-                    conn.commit()
-                    send_msg(user_id, "❌ Вы отказались от заказа.", main_kb())
-                    send_msg(p_id, "⚠️ Водитель отказался от заказа. Ищем другого.")
-                    broadcast_order(cursor, oid)
-            conn.close()
-            return
-
-        if ptype == "complaint":
-            cursor.execute("INSERT OR REPLACE INTO passengers (user_id, step) VALUES (?, 'complaint')", (user_id,))
-            conn.commit()
-            send_msg(user_id, "📩 Опишите проблему одним сообщением. Мы разберёмся.", keyboard=None)
-            conn.close()
-            return
-
-    cursor.execute("SELECT step FROM passengers WHERE user_id = ?", (user_id,))
-    res = cursor.fetchone()
-    step = res[0] if res else 'main_menu'
-
-    text_lower = text.lower().strip()
-
-    if text_lower in ["привет", "старт", "начать"]:
-        cursor.execute("INSERT OR REPLACE INTO passengers (user_id, step) VALUES (?, 'main_menu')", (user_id,))
-        conn.commit()
-        send_msg(user_id, "Здравствуйте! Это Такси ТИЗ. Выберите:", main_kb())
-        conn.close()
-        return
-
-    if text == "🚗 Я водитель" or text_lower in ["водитель", "я водитель"]:
-        cursor.execute("INSERT OR REPLACE INTO drivers (user_id) VALUES (?)", (user_id,))
-        conn.commit()
-        send_msg(user_id, "✅ Вы зарегистрированы как водитель. Ожидайте заказы.", keyboard=None)
-        conn.close()
-        return
-
-    if text == "🚕 Заказать такси" or text_lower in ["такси", "заказать"]:
-        cursor.execute("INSERT OR REPLACE INTO passengers (user_id, step) VALUES (?, 'get_from')", (user_id,))
-        conn.commit()
-        send_msg(user_id, f"Откуда вы едете?\nВыберите из кнопок или напишите: {CITIES_STR}.", cities_kb())
-        conn.close()
-        return
-
-    if text == "📦 Отправить посылку" or text_lower in ["посылка", "отправить посылку"]:
-        cursor.execute("INSERT OR REPLACE INTO passengers (user_id, step) VALUES (?, 'pkg_from')", (user_id,))
-        conn.commit()
-        send_msg(user_id, f"Откуда отправить посылку?\nВыберите из кнопок или напишите: {CITIES_STR}.", cities_kb())
-        conn.close()
-        return
-
-    if step == 'get_from':
-        if text == "✍️ Другой город":
-            cursor.execute("UPDATE passengers SET step='get_from_manual' WHERE user_id=?", (user_id,))
-            conn.commit()
-            send_msg(user_id, f"Напишите название города из списка: {CITIES_STR}.", keyboard=None)
-            conn.close()
-            return
-        if text not in CITIES_KB:
-            send_msg(user_id, "Пожалуйста, выберите город из кнопок:", cities_kb())
-            conn.close()
-            return
-        cursor.execute("UPDATE passengers SET point_from=?, step='get_to' WHERE user_id=?", (text, user_id))
-        conn.commit()
-        send_msg(user_id, f"Куда вы едете?\nВыберите из кнопок или напишите: {CITIES_STR}.", cities_kb())
-
-    elif step == 'get_from_manual':
-        city = normalize_city(text)
-        if not city:
-            send_msg(user_id, f"❌ Такого города нет. Выберите из кнопок или напишите один из городов: {CITIES_STR}.", keyboard=None)
-            conn.close()
-            return
-        cursor.execute("UPDATE passengers SET point_from=?, step='get_to' WHERE user_id=?", (city, user_id))
-        conn.commit()
-        send_msg(user_id, f"Куда вы едете?\nВыберите из кнопок или напишите: {CITIES_STR}.", cities_kb())
-
-    elif step == 'get_to':
-        if text == "✍️ Другой город":
-            cursor.execute("UPDATE passengers SET step='get_to_manual' WHERE user_id=?", (user_id,))
-            conn.commit()
-            send_msg(user_id, f"Напишите название города из списка: {CITIES_STR}.", keyboard=None)
-            conn.close()
-            return
-        if text not in CITIES_KB:
-            send_msg(user_id, "Пожалуйста, выберите город из кнопок:", cities_kb())
-            conn.close()
-            return
-        cursor.execute("SELECT point_from FROM passengers WHERE user_id=?", (user_id,))
-        from_city = cursor.fetchone()[0]
-        if text == from_city:
-            send_msg(user_id, f"❌ Откуда и куда не могут совпадать. Вы уже едете из «{from_city}». Выберите другой город:", cities_kb())
-            conn.close()
-            return
-        cursor.execute("UPDATE passengers SET point_to=?, step='get_seats' WHERE user_id=?", (text, user_id))
-        conn.commit()
-        send_msg(user_id, "Сколько вас поедет?\nЕсли хотите заказать машину целиком — нажмите «Легковое такси» или «Минивэн».", seats_kb())
-
-    elif step == 'get_to_manual':
-        city = normalize_city(text)
-        if not city:
-            send_msg(user_id, f"❌ Такого города нет. Выберите из кнопок или напишите один из городов: {CITIES_STR}.", keyboard=None)
-            conn.close()
-            return
-        cursor.execute("SELECT point_from FROM passengers WHERE user_id=?", (user_id,))
-        from_city = cursor.fetchone()[0]
-        if city == from_city:
-            send_msg(user_id, f"❌ Откуда и куда не могут совпадать. Вы уже едете из «{from_city}».", keyboard=None)
-            conn.close()
-            return
-        cursor.execute("UPDATE passengers SET point_to=?, step='get_seats' WHERE user_id=?", (city, user_id))
-        conn.commit()
-        send_msg(user_id, "Сколько вас поедет?\nЕсли хотите заказать машину целиком — нажмите «Легковое такси» или «Минивэн».", seats_kb())
-
-    elif step == 'get_seats':
-        if text not in SEATS:
-            send_msg(user_id, "Пожалуйста, выберите из кнопок:", seats_kb())
-            conn.close()
-            return
-        cursor.execute("UPDATE passengers SET seats=?, step='get_day' WHERE user_id=?", (text, user_id))
-        conn.commit()
-        send_msg(user_id, "КОГДА ВЫ ХОТИТЕ ПОЕХАТЬ?\nНапишите дату (например: 12.11.2026 или 12 11 2026):", keyboard=None)
-
-    elif step == 'get_day':
-        if not is_valid_date(text):
-            send_msg(user_id, "❌ Неверный формат или несуществующая дата. Введите как ДД.ММ.ГГГГ (например: 12.11.2026):", keyboard=None)
-            conn.close()
-            return
-        cursor.execute("UPDATE passengers SET day=?, step='get_time' WHERE user_id=?", (text, user_id))
-        conn.commit()
-        send_msg(user_id, "ВО СКОЛЬКО?\nНапишите время (например: 09:00, 9.00 или 9 00):", keyboard=None)
-
-    elif step == 'get_time':
-        if not is_valid_time(text):
-            send_msg(user_id, "❌ Неверный формат или несуществующее время. Введите как ЧЧ:ММ (например: 09:00):", keyboard=None)
-            conn.close()
-            return
-        cursor.execute("UPDATE passengers SET time=?, step='get_phone' WHERE user_id=?", (text, user_id))
-        conn.commit()
-        send_msg(user_id, "ВВЕДИТЕ НОМЕР ТЕЛЕФОНА в формате +7XXXXXXXXXX или 8XXXXXXXXXX:", keyboard=None)
-
-    elif step == 'get_phone':
-        if not re.match(r'^(\+7|7|8)\d{10}$', text.replace(" ", "").replace("-", "")):
-            send_msg(user_id, "❌ Неверный формат. Введите номер: +7XXXXXXXXXX или 8XXXXXXXXXX", keyboard=None)
-            conn.close()
-            return
-        cursor.execute("UPDATE passengers SET phone=?, step='confirm_order' WHERE user_id=?", (text, user_id))
-        conn.commit()
-        send_msg(user_id, f"Ваш номер: {text}\nВсё верно?", confirm_kb())
-
-    elif step == 'confirm_order' and text == "✅ НОМЕР ВЕРНЫЙ":
-        cursor.execute("SELECT point_from, point_to, seats, day, time, phone FROM passengers WHERE user_id=?", (user_id,))
-        p = cursor.fetchone()
-        if p:
-            p_from, p_to, p_seats, p_day, p_time, p_phone = p
-            cursor.execute("INSERT INTO orders (passenger_id, order_type, point_from, point_to, seats, day, time, phone, status) VALUES (?,?,?,?,?,?,?,?,'active')",
-                           (user_id, 'taxi', p_from, p_to, p_seats, p_day, p_time, p_phone))
-            oid = cursor.lastrowid
-            conn.commit()
-            send_msg(user_id, "🎉 Заказ отправлен водителям! Ждите звонка.", main_kb())
-            broadcast_order(cursor, oid)
-        cursor.execute("UPDATE passengers SET step='main_menu' WHERE user_id=?", (user_id,))
-        conn.commit()
-
-    elif step == 'pkg_from':
-        if text == "✍️ Другой город":
-            cursor.execute("UPDATE passengers SET step='pkg_from_manual' WHERE user_id=?", (user_id,))
-            conn.commit()
-            send_msg(user_id, f"Напишите название города из списка: {CITIES_STR}.", keyboard=None)
-            conn.close()
-            return
-        if text not in CITIES_KB:
-            send_msg(user_id, "Пожалуйста, выберите город из кнопок:", cities_kb())
-            conn.close()
-            return
-        cursor.execute("UPDATE passengers SET point_from=?, step='pkg_to' WHERE user_id=?", (text, user_id))
-        conn.commit()
-        send_msg(user_id, f"Куда отправить посылку?\nВыберите из кнопок или напишите: {CITIES_STR}.", cities_kb())
-
-    elif step == 'pkg_from_manual':
-        city = normalize_city(text)
-        if not city:
-            send_msg(user_id, f"❌ Такого города нет. Выберите из кнопок или напишите один из городов: {CITIES_STR}.", keyboard=None)
-            conn.close()
-            return
-        cursor.execute("UPDATE passengers SET point_from=?, step='pkg_to' WHERE user_id=?", (city, user_id))
-        conn.commit()
-        send_msg(user_id, f"Куда отправить посылку?\nВыберите из кнопок или напишите: {CITIES_STR}.", cities_kb())
-
-    elif step == 'pkg_to':
-        if text == "✍️ Другой город":
-            cursor.execute("UPDATE passengers SET step='pkg_to_manual' WHERE user_id=?", (user_id,))
-            conn.commit()
-            send_msg(user_id, f"Напишите название города из списка: {CITIES_STR}.", keyboard=None)
-            conn.close()
-            return
-        if text not in CITIES_KB:
-            send_msg(user_id, "Пожалуйста, выберите город из кнопок:", cities_kb())
-            conn.close()
-            return
-        cursor.execute("UPDATE passengers SET point_to=?, step='pkg_desc' WHERE user_id=?", (text, user_id))
-        conn.commit()
-        send_msg(user_id, "Что везём? (Напишите кратко: документы, запчасти, гостинцы и т.д.):", keyboard=None)
-
-    elif step == 'pkg_to_manual':
-        city = normalize_city(text)
-        if not city:
-            send_msg(user_id, f"❌ Такого города нет. Выберите из кнопок или напишите один из городов: {CITIES_STR}.", keyboard=None)
-            conn.close()
-            return
-        cursor.execute("UPDATE passengers SET point_to=?, step='pkg_desc' WHERE user_id=?", (city, user_id))
-        conn.commit()
-        send_msg(user_id, "Что везём? (Напишите кратко: документы, запчасти, гостинцы и т.д.):", keyboard=None)
-
-    elif step == 'pkg_desc':
-        cursor.execute("UPDATE passengers SET seats=?, step='pkg_date' WHERE user_id=?", (text, user_id))
-        conn.commit()
-        send_msg(user_id, "КОГДА ОТПРАВИТЬ?\nНапишите дату (например: 12.11.2026):", keyboard=None)
-
-    elif step == 'pkg_date':
-        if not is_valid_date(text):
-            send_msg(user_id, "❌ Неверный формат или несуществующая дата. Введите как ДД.ММ.ГГГГ (например: 12.11.2026):", keyboard=None)
-            conn.close()
-            return
-        cursor.execute("UPDATE passengers SET day=?, step='pkg_time' WHERE user_id=?", (text, user_id))
-        conn.commit()
-        send_msg(user_id, "ВО СКОЛЬКО?\nНапишите время (например: 09:00):", keyboard=None)
-
-    elif step == 'pkg_time':
-        if not is_valid_time(text):
-            send_msg(user_id, "❌ Неверный формат или несуществующее время. Введите как ЧЧ:ММ (например: 09:00):", keyboard=None)
-            conn.close()
-            return
-        cursor.execute("UPDATE passengers SET time=?, step='pkg_phone' WHERE user_id=?", (text, user_id))
-        conn.commit()
-        send_msg(user_id, "ВВЕДИТЕ НОМЕР ТЕЛЕФОНА для связи в формате +7XXXXXXXXXX или 8XXXXXXXXXX:", keyboard=None)
-
-    elif step == 'pkg_phone':
-        if not re.match(r'^(\+7|7|8)\d{10}$', text.replace(" ", "").replace("-", "")):
-            send_msg(user_id, "❌ Неверный формат. Введите номер: +7XXXXXXXXXX или 8XXXXXXXXXX", keyboard=None)
-            conn.close()
-            return
-        cursor.execute("UPDATE passengers SET phone=?, step='pkg_confirm' WHERE user_id=?", (text, user_id))
-        conn.commit()
-        send_msg(user_id, f"Ваш номер: {text}\nВсё верно?", confirm_kb())
-
-    elif step == 'pkg_confirm' and text == "✅ НОМЕР ВЕРНЫЙ":
-        cursor.execute("SELECT point_from, point_to, seats, day, time, phone FROM passengers WHERE user_id=?", (user_id,))
-        p = cursor.fetchone()
-        if p:
-            p_from, p_to, p_desc, p_day, p_time, p_phone = p
-            cursor.execute("INSERT INTO orders (passenger_id, order_type, point_from, point_to, seats, day, time, phone, status) VALUES (?,?,?,?,?,?,?,?,'active')",
-                           (user_id, 'package', p_from, p_to, p_desc, p_day, p_time, p_phone))
-            oid = cursor.lastrowid
-            conn.commit()
-            send_msg(user_id, "🎉 Заявка на посылку отправлена водителям!", main_kb())
-            broadcast_order(cursor, oid)
-        cursor.execute("UPDATE passengers SET step='main_menu' WHERE user_id=?", (user_id,))
-        conn.commit()
-
-    elif step == 'complaint':
-        send_msg(ADMIN_ID, f"📩 ЖАЛОБА от {user_id}:\n\n{text}")
-        send_msg(user_id, "✅ Спасибо! Жалоба отправлена администратору.", main_kb())
-        cursor.execute("UPDATE passengers SET step='main_menu' WHERE user_id=?", (user_id,))
-        conn.commit()
-
-    conn.close()
-
-if __name__ == "__main__":
-    for event in longpoll.listen():
-        if event.type == VkBotEventType.MESSAGE_NEW:
-            u_id = event.obj.message['from_id']
-            txt = event.obj.message['text']
-            p_load = event.obj.message.get('payload')
-            if p_load and isinstance(p_load, str):
-                try:
-                    p_load = json.loads(p_load)
-                except:
-                    p_load = None
-            handle_message(u_id, txt, p_load)
+Используйте код с осторожностью.
+send_msg(d_id, f"❌ Пассажир отменил заказ №{oid}.")
+conn.close()
+return
+if ptype == "driver_no_call":
+cursor.execute("SELECT passenger_id, driver_id FROM orders WHERE order_id=?", (oid,))
+o = cursor.fetchone()
+if o:
+p_id, d_id = o
+if p_id == user_id:
+cursor.execute("UPDATE orders SET status='active', driver_id=NULL WHERE order_id=?", (oid,))
+conn.commit()
+send_msg(user_id, "Заказ возвращён в поиск. Ждите другого водителя.")
+if d_id:
+send_msg(d_id, f"⚠️ Пассажир сообщил, что вы не позвонили. Заказ №{oid} возвращён в поиск.")
+broadcast_order(cursor, oid)
+conn.close()
+return
+if ptype == "driver_cancel":
+cursor.execute("SELECT passenger_id, driver_id FROM orders WHERE order_id=?", (oid,))
+o = cursor.fetchone()
+if o:
+p_id, d_id = o
+if d_id == user_id:
+cursor.execute("UPDATE orders SET status='active', driver_id=NULL WHERE order_id=?", (oid,))
+conn.commit()
+send_msg(user_id, "❌ Вы отказались от заказа.", main_kb())
+send_msg(p_id, "⚠️ Водитель отказался от заказа. Ищем другого.")
+broadcast_order(cursor, oid)
+conn.close()
+return
+if ptype == "complaint":
+cursor.execute("INSERT OR REPLACE INTO passengers (user_id, step) VALUES (?, 'complaint')", (user_id,))
+conn.commit()
+send_msg(user_id, "📩 Опишите проблему одним сообщением. Мы разберёмся.", keyboard=None)
+conn.close()
+return
+cursor.execute("SELECT step FROM passengers WHERE user_id = ?", (user_id,))
+res = cursor.fetchone()
+step = res[0] if res else 'main_menu'
+text_lower = text.lower().strip()
+if text_lower in ["привет", "старт", "начать"]:
+cursor.execute("INSERT OR REPLACE INTO passengers (user_id, step) VALUES (?, 'main_menu')", (user_id,))
+conn.commit()
+send_msg(user_id, "Здравствуйте! Это Такси ТИЗ. Выберите:", main_kb())
+conn.close()
+return
+if text == "🚗 Я водитель" or text_lower in ["водитель", "я водитель"]:
+cursor.execute("INSERT OR REPLACE INTO drivers (user_id) VALUES (?)", (user_id,))
+conn.commit()
+send_msg(user_id, "✅ Вы зарегистрированы как водитель. Ожидайте заказы.", keyboard=None)
+conn.close()
+return
+if text == "🚕 Заказать такси" or text_lower in ["такси", "заказать"]:
+cursor.execute("INSERT OR REPLACE INTO passengers (user_id, step) VALUES (?, 'get_from')", (user_id,))
+conn.commit()
+send_msg(user_id, f"Откуда вы едете?\nВыберите из кнопок или напишите: {CITIES_STR}.", cities_kb())
+conn.close()
+return
+if text == "📦 Отправить посылку" or text_lower in ["посылка", "отправить посылку"]:
+cursor.execute("INSERT OR REPLACE INTO passengers (user_id, step) VALUES (?, 'pkg_from')", (user_id,))
+conn.commit()
+send_msg(user_id, f"Откуда отправить посылку?\nВыберите из кнопок или напишите: {CITIES_STR}.", cities_kb())
+conn.close()
+return
+if step == 'get_from':
+if text == "✍️ Другой город":
+cursor.execute("UPDATE passengers SET step='get_from_manual' WHERE user_id=?", (user_id,))
+conn.commit()
+send_msg(user_id, f"Напишите название города из списка: {CITIES_STR}.", keyboard=None)
+conn.close()
+return
+if text not in CITIES_KB:
+send_msg(user_id, "Пожалуйста, выберите город из кнопок:", cities_kb())
+conn.close()
+return
+cursor.execute("UPDATE passengers SET point_from=?, step='get_to' WHERE user_id=?", (text, user_id))
+conn.commit()
+send_msg(user_id, f"Куда вы едете?\nВыберите из кнопок или напишите: {CITIES_STR}.", cities_kb())
+elif step == 'get_from_manual':
+city = normalize_city(text)
+if not city:
+send_msg(user_id, f"❌ Такого города нет. Выберите из кнопок или напишите один из городов: {CITIES_STR}.", keyboard=None)
+conn.close()
+return
+cursor.execute("UPDATE passengers SET point_from=?, step='get_to' WHERE user_id=?", (city, user_id))
+conn.commit()
+send_msg(user_id, f"Куда вы едете?\nВыберите из кнопок или напишите: {CITIES_STR}.", cities_kb())
+elif step == 'get_to':
+if text == "✍️ Другой город":
+cursor.execute("UPDATE passengers SET step='get_to_manual' WHERE user_id=?", (user_id,))
+conn.commit()
+send_msg(user_id, f"Напишите название города из списка: {CITIES_STR}.", keyboard=None)
+conn.close()
+return
+if text not in CITIES_KB:
+send_msg(user_id, "Пожалуйста, выберите город из кнопок:", cities_kb())
+conn.close()
+return
+cursor.execute("SELECT point_from FROM passengers WHERE user_id=?", (user_id,))
+from_city = cursor.fetchone()[0]
+if text == from_city:
+send_msg(user_id, f"❌ Откуда и куда не могут совпадать. Вы уже едете из «{from_city}». Выберите другой город:", cities_kb())
+conn.close()
+return
+cursor.execute("UPDATE passengers SET point_to=?, step='get_seats' WHERE user_id=?", (text, user_id))
+conn.commit()
+send_msg(user_id, "Сколько вас поедет?\nЕсли хотите заказать машину целиком — нажмите «Легковое такси» или «Минивэн».", seats_kb())
+elif step == 'get_to_manual':
+city = normalize_city(text)
+if not city:
+send_msg(user_id, f"❌ Такого города нет. Выберите из кнопок или напишите один из городов: {CITIES_STR}.", keyboard=None)
+conn.close()
+return
+cursor.execute("SELECT point_from FROM passengers WHERE user_id=?", (user_id,))
+from_city = cursor.fetchone()[0]
+if city == from_city:
+send_msg(user_id, f"❌ Откуда и куда не могут совпадать. Вы уже едете из «{from_city}».", keyboard=None)
+conn.close()
+return
+cursor.execute("UPDATE passengers SET point_to=?, step='get_seats' WHERE user_id=?", (city, user_id))
+conn.commit()
+send_msg(user_id, "Сколько вас поедет?\nЕсли хотите заказать машину целиком — нажмите «Легковое такси» или «Минивэн».", seats_kb())
+elif step == 'get_seats':
+if text not in SEATS:
+send_msg(user_id, "Пожалуйста, выберите из кнопок:", seats_kb())
+conn.close()
+return
+cursor.execute("UPDATE passengers SET seats=?, step='get_day' WHERE user_id=?", (text, user_id))
+conn.commit()
+send_msg(user_id, "КОГДА ВЫ ХОТИТЕ ПОЕХАТЬ?\nНапишите дату (например: 12.11.2026 или 12 11 2026):", keyboard=None)
+elif step == 'get_day':
+if not is_valid_date(text):
+send_msg(user_id, "❌ Неверный формат или несуществующая дата. Введите как ДД.ММ.ГГГГ (например: 12.11.2026):", keyboard=None)
+conn.close()
+return
+cursor.execute("UPDATE passengers SET day=?, step='get_time' WHERE user_id=?", (text, user_id))
+conn.commit()
+send_msg(user_id, "ВО СКОЛЬКО?\nНапишите время (например: 09:00, 9.00 или 9 00):", keyboard=None)
+elif step == 'get_time':
+if not is_valid_time(text):
+send_msg(user_id, "❌ Неверный формат или несуществующее время. Введите как ЧЧ:ММ (например: 09:00):", keyboard=None)
+conn.close()
+return
+cursor.execute("UPDATE passengers SET time=?, step='get_phone' WHERE user_id=?", (text, user_id))
+conn.commit()
+send_msg(user_id, "ВВЕДИТЕ НОМЕР ТЕЛЕФОНА в формате +7XXXXXXXXXX или 8XXXXXXXXXX:", keyboard=None)
+elif step == 'get_phone':
+if not re.match(r'^(+7|7|8)\d{10}$', text.replace(" ", "").replace("-", "")):
+send_msg(user_id, "❌ Неверный формат. Введите номер: +7XXXXXXXXXX или 8XXXXXXXXXX", keyboard=None)
+conn.close()
+return
+cursor.execute("UPDATE passengers SET phone=?, step='confirm_order' WHERE user_id=?", (text, user_id))
+conn.commit()
+send_msg(user_id, f"Ваш номер: {text}\nВсё верно?", confirm_kb())
+elif step == 'confirm_order' and text == "✅ НОМЕР ВЕРНЫЙ":
+cursor.execute("SELECT point_from, point_to, seats, day, time, phone FROM passengers WHERE user_id=?", (user_id,))
+p = cursor.fetchone()
+if p:
+p_from, p_to, p_seats, p_day, p_time, p_phone = p
+cursor.execute("INSERT INTO orders (passenger_id, order_type, point_from, point_to, seats, day, time, phone, status) VALUES (?,?,?,?,?,?,?,?,'active')",
+(user_id, 'taxi', p_from, p_to, p_seats, p_day, p_time, p_phone))
+oid = cursor.lastrowid
+conn.commit()
+send_msg(user_id, "🎉 Заказ отправлен водителям! Ждите звонка.", main_kb())
+broadcast_order(cursor, oid)
+cursor.execute("UPDATE passengers SET step='main_menu' WHERE user_id=?", (user_id,))
+conn.commit()
+elif step == 'pkg_from':
+if text == "✍️ Другой город":
+cursor.execute("UPDATE passengers SET step='pkg_from_manual' WHERE user_id=?", (user_id,))
+conn.commit()
+send_msg(user_id, f"Напишите название города из списка: {CITIES_STR}.", keyboard=None)
+conn.close()
+return
+if text not in CITIES_KB:
+send_msg(user_id, "Пожалуйста, выберите город из кнопок:", cities_kb())
+conn.close()
+return
+cursor.execute("UPDATE passengers SET point_from=?, step='pkg_to' WHERE user_id=?", (text, user_id))
+conn.commit()
+send_msg(user_id, f"Куда отправить посылку?\nВыберите из кнопок или напишите: {CITIES_STR}.", cities_kb())
+elif step == 'pkg_from_manual':
+city = normalize_city(text)
+if not city:
+send_msg(user_id, f"❌ Такого города нет. Выберите из кнопок или напишите один из городов: {CITIES_STR}.", keyboard=None)
+conn.close()
+return
+cursor.execute("UPDATE passengers SET point_from=?, step='pkg_to' WHERE user_id=?", (city, user_id))
+conn.commit()
+send_msg(user_id, f"Куда отправить посылку?\nВыберите из кнопок или напишите: {CITIES_STR}.", cities_kb())
+elif step == 'pkg_to':
+if text == "✍️ Другой город":
+cursor.execute("UPDATE passengers SET step='pkg_to_manual' WHERE user_id=?", (user_id,))
+conn.commit()
+send_msg(user_id, f"Напишите название города из списка: {CITIES_STR}.", keyboard=None)
+conn.close()
+return
+if text not in CITIES_KB:
+send_msg(user_id, "Пожалуйста, выберите город из кнопок:", cities_kb())
+conn.close()
+return
+cursor.execute("UPDATE passengers SET point_to=?, step='pkg_desc' WHERE user_id=?", (text, user_id))
+conn.commit()
+send_msg(user_id, "Что везём? (Напишите кратко: документы, запчасти, гостинцы и т.д.):", keyboard=None)
+elif step == 'pkg_to_manual':
+city = normalize_city(text)
+if not city:
+send_msg(user_id, f"❌ Такого города нет. Выберите из кнопок или напишите один из городов: {CITIES_STR}.", keyboard=None)
+conn.close()
+return
+cursor.execute("UPDATE passengers SET point_to=?, step='pkg_desc' WHERE user_id=?", (city, user_id))
+conn.commit()
+send_msg(user_id, "Что везём? (Напишите кратко: документы, запчасти, гостинцы и т.д.):", keyboard=None)
+elif step == 'pkg_desc':
+cursor.execute("UPDATE passengers SET seats=?, step='pkg_date' WHERE user_id=?", (text, user_id))
+conn.commit()
+send_msg(user_id, "КОГДА ОТПРАВИТЬ?\nНапишите дату (например: 12.11.2026):", keyboard=None)
+elif step == 'pkg_date':
+if not is_valid_date(text):
+send_msg(user_id, "❌ Неверный формат или несуществующая дата. Введите как ДД.ММ.ГГГГ (например: 12.11.2026):", keyboard=None)
+conn.close()
+return
+cursor.execute("UPDATE passengers SET day=?, step='pkg_time' WHERE user_id=?", (text, user_id))
+conn.commit()
+send_msg(user_id, "ВО СКОЛЬКО?\nНапишите время (например: 09:00):", keyboard=None)
+elif step == 'pkg_time':
+if not is_valid_time(text):
+send_msg(user_id, "❌ Неверный формат или несуществующее время. Введите как ЧЧ:ММ (например: 09:00):", keyboard=None)
+conn.close()
+return
+cursor.execute("UPDATE passengers SET time=?, step='pkg_phone' WHERE user_id=?", (text, user_id))
+conn.commit()
+send_msg(user_id, "ВВЕДИТЕ НОМЕР ТЕЛЕФОНА для связи в формате +7XXXXXXXXXX или 8XXXXXXXXXX:", keyboard=None)
+elif step == 'pkg_phone':
+if not re.match(r'^(+7|7|8)\d{10}$', text.replace(" ", "").replace("-", "")):
+send_msg(user_id, "❌ Неверный формат. Введите номер: +7XXXXXXXXXX или 8XXXXXXXXXX", keyboard=None)
+conn.close()
+return
+cursor.execute("UPDATE passengers SET phone=?, step='pkg_confirm' WHERE user_id=?", (text, user_id))
+conn.commit()
+send_msg(user_id, f"Ваш номер: {text}\nВсё верно?", confirm_kb())
+elif step == 'pkg_confirm' and text == "✅ НОМЕР ВЕРНЫЙ":
+cursor.execute("SELECT point_from, point_to, seats, day, time, phone FROM passengers WHERE user_id=?", (user_id,))
+p = cursor.fetchone()
+if p:
+p_from, p_to, p_desc, p_day, p_time, p_phone = p
+cursor.execute("INSERT INTO orders (passenger_id, order_type, point_from, point_to, seats, day, time, phone, status) VALUES (?,?,?,?,?,?,?,?,'active')",
+(user_id, 'package', p_from, p_to, p_desc, p_day, p_time, p_phone))
+oid = cursor.lastrowid
+conn.commit()
+send_msg(user_id, "🎉 Заявка на посылку отправлена водителям!", main_kb())
+broadcast_order(cursor, oid)
+cursor.execute("UPDATE passengers SET step='main_menu' WHERE user_id=?", (user_id,))
+conn.commit()
+elif step == 'complaint':
+send_msg(ADMIN_ID, f"📩 ЖАЛОБА от {user_id}:\n\n{text}")
+send_msg(user_id, "✅ Спасибо! Жалоба отправлена администратору.", main_kb())
+cursor.execute("UPDATE passengers SET step='main_menu' WHERE user_id=?", (user_id,))
+conn.commit()
+conn.close()
+if name == "main":
+print("Бот запущен...")
+while True:
+try:
+vk_session = VkApi(token=TOKEN)
+vk = vk_session.get_api()
+longpoll = VkBotLongPoll(vk_session, GROUP_ID)
+for event in longpoll.listen():
+if event.type == VkBotEventType.MESSAGE_NEW:
+u_id = event.obj.message['from_id']
+txt = event.obj.message.get('text', '')
+p_load = event.obj.message.get('payload')
+if p_load and isinstance(p_load, str):
+try:
+p_load = json.loads(p_load)
+except:
+p_load = None
+try:
+handle_message(u_id, txt, p_load)
+except Exception as e:
+print(f"Ошибка при обработке сообщения от {u_id}: {e}")
+except (requests.exceptions.ReadTimeout, requests.exceptions.ConnectionError) as e:
+print(f"Потеряно соединение с ВК: {e}. Переподключение через 5 секунд...")
+time.sleep(5)
+except Exception as e:
+print(f"Критическая ошибка LongPoll: {e}. Переподключение через 5 секунд...")
+time.sleep(5)
