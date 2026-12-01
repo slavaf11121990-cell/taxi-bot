@@ -248,7 +248,7 @@ def handle_message(user_id, text, payload):
                     conn.commit()
                     send_msg(user_id, "❌ Вы отменили заказ.", main_kb())
                     if d_id:
-send_msg(d_id, f"❌ Пассажир отменил заказ №{oid}.")
+                                                      send_msg(d_id, f"❌ Пассажир отменил заказ №{oid}.")
 conn.close()
 return
 if ptype == "driver_no_call":
