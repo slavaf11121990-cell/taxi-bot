@@ -116,7 +116,7 @@ def is_valid_date(text):
     return 1 <= day <= 31 and 1 <= month <= 12
 
 def is_valid_time(text):
-    clean_text = text.replace(".", ":").replace(" ", ":")
+    clean_text = text.replace(".", ":").replace(" ", ":").replace("-", ":")
     match = re.match(r'^(\d{1,2}):(\d{2})$', clean_text)
     if not match:
         return False
