@@ -20,7 +20,7 @@ CITIES_KB = ["Сибай", "Магнитогорск", "Челябинск", "Е
 EXTRA_CITIES = ["Баймак", "Кизильское", "Кизил", "Агаповка", "Пласт", "Южноуральск", "Верхняя Пышма", "Пышма"]
 ALL_CITIES = CITIES_KB + EXTRA_CITIES
 CITIES_STR = ", ".join(ALL_CITIES)
-SEATS = ["1 человек", "2 человека", "3 человека", "4 человека", "5 человек", "6 человек", "7 человек", "8 человек", "Легковое такси", "Минивэн"]
+SEATS = ["1 человек", "2 человека", "3 человека", "4 человека", "5 человек", "6 человек", "7 человек", "8 человек", "Легковая", "Минивэн"]
 
 PHONE_RE = re.compile(r'^(\+7|7|8)\d{10}$')
 
@@ -38,7 +38,7 @@ init_db()
 
 def main_kb():
     kb = VkKeyboard(one_time=False, inline=True)
-    kb.add_button("🚕 Заказать такси", color=VkKeyboardColor.PRIMARY)
+    kb.add_button("🚕 Заказать", color=VkKeyboardColor.PRIMARY)
     kb.add_line()
     kb.add_button("📦 Отправить посылку", color=VkKeyboardColor.SECONDARY)
     kb.add_line()
