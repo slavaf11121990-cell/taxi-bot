@@ -67,7 +67,7 @@ def seats_kb():
     kb.add_button("7 человек", color=VkKeyboardColor.SECONDARY)
     kb.add_button("8 человек", color=VkKeyboardColor.SECONDARY)
     kb.add_line()
-    kb.add_button("Легковое такси", color=VkKeyboardColor.PRIMARY)
+    kb.add_button("Легковая", color=VkKeyboardColor.PRIMARY)
     kb.add_button("Минивэн", color=VkKeyboardColor.PRIMARY)
     return kb.get_keyboard()
 
@@ -246,7 +246,7 @@ def handle_message(user_id, text, payload):
         if text_lower in ["привет", "старт", "начать"]:
             cursor.execute("INSERT OR REPLACE INTO passengers (user_id, step) VALUES (?, 'main_menu')", (user_id,))
             conn.commit()
-            send_msg(user_id, "Здравствуйте! Это Такси ТИЗ. Выберите:", main_kb())
+            send_msg(user_id, "Здравствуйте! Это ТИЗ. Выберите:", main_kb())
             return
 
         if text == "🚗 Я водитель" or text_lower in ["водитель", "я водитель"]:
@@ -255,7 +255,7 @@ def handle_message(user_id, text, payload):
             send_msg(user_id, "✅ Вы зарегистрированы как водитель. Ожидайте заказы.", keyboard=None)
             return
 
-        if text == "🚕 Заказать такси" or text_lower in ["такси", "заказать"]:
+        if text == "🚕 Заказать" or text_lower in ["такси", "заказать"]:
             cursor.execute("INSERT OR REPLACE INTO passengers (user_id, step) VALUES (?, 'get_from')", (user_id,))
             conn.commit()
             send_msg(user_id, "Откуда вы едете?\nВыберите из кнопок или напишите: {}.".format(CITIES_STR), cities_kb())
@@ -309,7 +309,7 @@ def handle_message(user_id, text, payload):
                 return
             cursor.execute("UPDATE passengers SET point_to=?, step='get_seats' WHERE user_id=?", (city, user_id))
             conn.commit()
-            send_msg(user_id, "Сколько вас поедет?\nЕсли хотите заказать машину целиком — нажмите «Легковое такси» или «Минивэн».", seats_kb())
+            send_msg(user_id, "Сколько вас поедет?\nЕсли хотите заказать машину целиком — нажмите «Легковая» или «Минивэн».", seats_kb())
             return
 
         if step == 'get_to_manual':
@@ -324,7 +324,7 @@ def handle_message(user_id, text, payload):
                 return
             cursor.execute("UPDATE passengers SET point_to=?, step='get_seats' WHERE user_id=?", (city, user_id))
             conn.commit()
-            send_msg(user_id, "Сколько вас поедет?\nЕсли хотите заказать машину целиком — нажмите «Легковое такси» или «Минивэн».", seats_kb())
+            send_msg(user_id, "Сколько вас поедет?\nЕсли хотите заказать машину целиком — нажмите «Легковая» или «Минивэн».", seats_kb())
             return
 
         if step == 'get_seats':
