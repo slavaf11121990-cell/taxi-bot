@@ -10,8 +10,8 @@ from vk_api.bot_longpoll import VkBotLongPoll, VkBotEventType
 from vk_api.keyboard import VkKeyboard, VkKeyboardColor
 
 TOKEN = os.environ.get('VK_TOKEN')
-GROUP_ID = 241472407
-ADMIN_ID = 572959468
+GROUP_ID = int(os.environ.get('GROUP_ID', 241472407))
+ADMIN_ID = int(os.environ.get('ADMIN_ID', 572959468))
 
 vk_session = VkApi(token=TOKEN)
 vk = vk_session.get_api()
@@ -20,7 +20,10 @@ CITIES_KB = ["Сибай", "Магнитогорск", "Челябинск", "Е
 EXTRA_CITIES = ["Баймак", "Кизильское", "Кизил", "Агаповка", "Пласт", "Южноуральск", "Верхняя Пышма", "Пышма"]
 ALL_CITIES = CITIES_KB + EXTRA_CITIES
 CITIES_STR = ", ".join(ALL_CITIES)
-SEATS = ["1 человек", "2 человека", "3 человека", "4 человека", "5 человек", "6 человек", "7 человек", "8 человек", "Легковая", "Минивэн"]
+
+SEATS = ["1 человек", "2 человека", "3 человека", "4 человека",
+         "5 человек", "6 человек", "7 человек", "8 человек",
+         "Легковая", "Минивэн"]
 
 PHONE_RE = re.compile(r'^(\+7|7|8)\d{10}$')
 
@@ -29,8 +32,19 @@ def init_db():
     cursor = conn.cursor()
     cursor.execute("CREATE TABLE IF NOT EXISTS drivers (user_id INTEGER PRIMARY KEY, phone TEXT)")
     cursor.execute("CREATE TABLE IF NOT EXISTS blacklist (user_id INTEGER PRIMARY KEY)")
-    cursor.execute("CREATE TABLE IF NOT EXISTS passengers (user_id INTEGER PRIMARY KEY, step TEXT, point_from TEXT, point_to TEXT, seats TEXT, day TEXT, time TEXT, phone TEXT)")
-    cursor.execute("CREATE TABLE IF NOT EXISTS orders (order_id INTEGER PRIMARY KEY AUTOINCREMENT, passenger_id INTEGER, order_type TEXT, point_from TEXT, point_to TEXT, seats TEXT, day TEXT, time TEXT, phone TEXT, status TEXT, driver_id INTEGER)")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS passengers (
+            user_id INTEGER PRIMARY KEY, step TEXT, point_from TEXT, point_to TEXT,
+            seats TEXT, day TEXT, time TEXT, phone TEXT
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS orders (
+            order_id INTEGER PRIMARY KEY AUTOINCREMENT, passenger_id INTEGER,
+            order_type TEXT, point_from TEXT, point_to TEXT, seats TEXT, 
+            day TEXT, time TEXT, phone TEXT, status TEXT, driver_id INTEGER
+        )
+    """)
     conn.commit()
     conn.close()
 
@@ -129,17 +143,54 @@ def clean_phone(text):
 def valid_phone(text):
     return bool(PHONE_RE.match(clean_phone(text)))
 
+def parse_order_date(day_str):
+    from datetime import date
+    clean = day_str.strip().replace(" ", ".").replace("-", ".")
+    match = re.match(r'^(\d{2})\.(\d{2})\.(\d{2,4})$', clean)
+    if not match:
+        return None
+    day, month, year = int(match.group(1)), int(match.group(2)), int(match.group(3))
+    if year < 100:
+        year += 2000
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
 def broadcast_order(cursor, order_id):
+    from datetime import date
     cursor.execute("SELECT order_type, point_from, point_to, seats, day, time FROM orders WHERE order_id = ?", (order_id,))
     o = cursor.fetchone()
     if not o:
         return
     o_type, p_from, p_to, p_seats, p_day, p_time = o
 
+    order_date = parse_order_date(p_day)
+    if order_date and order_date < date.today():
+        print("Заказ №{} на {} просрочен, не рассылаю.".format(order_id, p_day))
+        cursor.execute("UPDATE orders SET status='expired' WHERE order_id=?", (order_id,))
+        return
+
     if o_type == 'package':
-        order_text = "📦 НОВАЯ ПОСЫЛКА №{}!\n\n📍 Откуда: {}\n🎯 Куда: {}\n📦 Что везём: {}\n📅 Дата: {}\n🕐 Время: {}\n\n⚠️ Номер телефона будет доступен после нажатия кнопки!".format(order_id, p_from, p_to, p_seats, p_day, p_time)
+        order_text = (
+            "📦 НОВАЯ ПОСЫЛКА №{}!\n\n"
+            "📍 Откуда: {}\n"
+            "🎯 Куда: {}\n"
+            "📦 Что везём: {}\n"
+            "📅 Дата: {}\n"
+            "🕐 Время: {}\n\n"
+            "⚠️ Номер телефона будет доступен после нажатия кнопки!"
+        ).format(order_id, p_from, p_to, p_seats, p_day, p_time)
     else:
-        order_text = "📢 НОВЫЙ ЗАКАЗ №{}!\n\n📍 Откуда: {}\n🎯 Куда: {}\n👥 Детали: {}\n📅 Дата: {}\n🕐 Время: {}\n\n⚠️ Номер телефона будет доступен после нажатия кнопки!".format(order_id, p_from, p_to, p_seats, p_day, p_time)
+        order_text = (
+            "📢 НОВЫЙ ЗАКАЗ №{}!\n\n"
+            "📍 Откуда: {}\n"
+            "🎯 Куда: {}\n"
+            "👥 Детали: {}\n"
+            "📅 Дата: {}\n"
+            "🕐 Время: {}\n\n"
+            "⚠️ Номер телефона будет доступен после нажатия кнопки!"
+        ).format(order_id, p_from, p_to, p_seats, p_day, p_time)
 
     cursor.execute("SELECT user_id FROM drivers WHERE user_id NOT IN (SELECT user_id FROM blacklist)")
     for (driver_id,) in cursor.fetchall():
@@ -151,7 +202,6 @@ def broadcast_order(cursor, order_id):
 def handle_message(user_id, text, payload):
     conn = sqlite3.connect("database.db")
     cursor = conn.cursor()
-
     try:
         if user_id == ADMIN_ID and text.lower().startswith("бан "):
             try:
@@ -182,7 +232,6 @@ def handle_message(user_id, text, payload):
                         else:
                             txt_drv = "✅ Вы взяли заказ №{}!\n\n📍 {} -> {}\n📱 ТЕЛЕФОН: {}\n\n⚠️ Позвоните пассажиру в течение 10 минут!".format(oid, p_from, p_to, p_phone)
                             txt_pass = "🚕 Водитель принял заказ! Ожидайте звонка в течение 10 минут."
-                        
                         send_msg(user_id, txt_drv, driver_actions_kb(oid))
                         send_msg(p_id, txt_pass, passenger_actions_kb(oid))
                         send_msg(user_id, "Выберите действие:", main_kb())
@@ -240,7 +289,7 @@ def handle_message(user_id, text, payload):
 
         cursor.execute("SELECT step FROM passengers WHERE user_id = ?", (user_id,))
         res = cursor.fetchone()
-        (step,) = res if res else ('main_menu',)
+        step = res[0] if res else 'main_menu'
         text_lower = text.lower().strip()
 
         if text_lower in ["привет", "старт", "начать"]:
@@ -303,7 +352,7 @@ def handle_message(user_id, text, payload):
                 send_msg(user_id, "❌ Выберите город из кнопок или напишите один из: {}.".format(CITIES_STR), cities_kb())
                 return
             cursor.execute("SELECT point_from FROM passengers WHERE user_id=?", (user_id,))
-            (from_city,) = cursor.fetchone()
+            from_city = cursor.fetchone()[0]
             if city == from_city:
                 send_msg(user_id, "❌ Откуда и куда не могут совпадать. Вы уже едете из «{}». Выберите другой город:".format(from_city), cities_kb())
                 return
@@ -318,7 +367,7 @@ def handle_message(user_id, text, payload):
                 send_msg(user_id, "❌ Такого города нет. Выберите из кнопок или напишите один из: {}.".format(CITIES_STR), keyboard=None)
                 return
             cursor.execute("SELECT point_from FROM passengers WHERE user_id=?", (user_id,))
-            (from_city,) = cursor.fetchone()
+            from_city = cursor.fetchone()[0]
             if city == from_city:
                 send_msg(user_id, "❌ Откуда и куда не могут совпадать. Вы уже едете из «{}».".format(from_city), keyboard=None)
                 return
@@ -413,7 +462,7 @@ def handle_message(user_id, text, payload):
                 send_msg(user_id, "❌ Выберите город из кнопок или напишите один из: {}.".format(CITIES_STR), cities_kb())
                 return
             cursor.execute("SELECT point_from FROM passengers WHERE user_id=?", (user_id,))
-            (from_city,) = cursor.fetchone()
+            from_city = cursor.fetchone()[0]
             if city == from_city:
                 send_msg(user_id, "❌ Откуда и куда не могут совпадать. Вы уже отправляете из «{}». Выберите другой город:".format(from_city), cities_kb())
                 return
@@ -428,7 +477,7 @@ def handle_message(user_id, text, payload):
                 send_msg(user_id, "❌ Такого города нет. Выберите из кнопок или напишите один из: {}.".format(CITIES_STR), keyboard=None)
                 return
             cursor.execute("SELECT point_from FROM passengers WHERE user_id=?", (user_id,))
-            (from_city,) = cursor.fetchone()
+            from_city = cursor.fetchone()[0]
             if city == from_city:
                 send_msg(user_id, "❌ Откуда и куда не могут совпадать. Вы уже отправляете из «{}».".format(from_city), keyboard=None)
                 return
@@ -492,7 +541,6 @@ def handle_message(user_id, text, payload):
             return
 
         send_msg(user_id, "Выберите действие:", main_kb())
-
     finally:
         conn.close()
 
